@@ -1,0 +1,106 @@
+"""Live REST API for the Myanmar SWI MVP demo -- same prediction code and bundled data as
+app.py, exposed as JSON over HTTP instead of a Streamlit UI. Deployed separately (Streamlit
+Community Cloud only runs Streamlit apps, not arbitrary ASGI services) but from this same
+repo, so there's no second copy of the model/data to keep in sync.
+
+Run locally: uvicorn api:app --reload
+"""
+import json
+import os
+import sys
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+PIPELINE_ROOT = os.path.join(APP_DIR, "pipeline")
+sys.path.insert(0, PIPELINE_ROOT)
+
+from src.data_acquisition import partner_grid_archive  # noqa: E402
+from src.features.aurora_embeddings import cached_embedding_dates  # noqa: E402
+from src.features.build_features import build_panel  # noqa: E402
+from src.model import predict as pm  # noqa: E402
+
+DATA_ROOT = os.path.join(APP_DIR, "data")
+RAW_DIR = os.path.join(DATA_ROOT, "raw")
+AURORA_SM_DATA_ROOT = os.path.join(DATA_ROOT, "aurora_soil_moisture")
+EMBEDDINGS_CACHE_ROOT = os.path.join(DATA_ROOT, "aurora_embeddings_cache")
+MODEL_PATH = os.path.join(DATA_ROOT, "partner_swi_aurora_model.joblib")
+
+app = FastAPI(
+    title="Myanmar SWI MVP API",
+    description="Aurora-embedding Soil Water Index model, re-run per request over a frozen "
+                 "historical snapshot (not a live weather feed -- see /dates for the fixed "
+                 "range this snapshot covers).",
+)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+_cache = {}
+
+
+def _loaded():
+    if not _cache:
+        _cache["artifact"] = pm.load_model(MODEL_PATH)
+        with open(os.path.join(APP_DIR, "townships.json")) as fh:
+            _cache["townships"] = json.load(fh)
+        raw_dates = set(partner_grid_archive.available_dates(RAW_DIR, "Soil_water_index"))
+        embedded_dates = cached_embedding_dates(EMBEDDINGS_CACHE_ROOT)
+        _cache["dates"] = sorted(raw_dates & embedded_dates)
+    return _cache["artifact"], _cache["townships"], _cache["dates"]
+
+
+@app.get("/")
+def root():
+    return {"service": "myanmar-swi-demo-api", "docs": "/docs", "endpoints": ["/townships", "/dates", "/predict"]}
+
+
+@app.get("/townships")
+def list_townships():
+    _, towns, _ = _loaded()
+    return towns
+
+
+@app.get("/dates")
+def list_dates():
+    _, _, dates = _loaded()
+    return {"count": len(dates), "min": str(dates[0].date()), "max": str(dates[-1].date()),
+            "dates": [str(d.date()) for d in dates]}
+
+
+@app.get("/predict")
+def predict(township: str, date: str):
+    artifact, towns, dates = _loaded()
+    town = next((t for t in towns if t["name"].lower() == township.lower()), None)
+    if town is None:
+        raise HTTPException(404, f"Unknown township '{township}'. Options: {[t['name'] for t in towns]}")
+    try:
+        d = pd.Timestamp(date)
+    except ValueError:
+        raise HTTPException(400, f"Bad date '{date}', expected YYYY-MM-DD")
+    if d not in dates:
+        raise HTTPException(
+            400, f"No data for {date}. Available: {dates[0].date()} to {dates[-1].date()} "
+                 "(see /dates for the full list -- this is a frozen snapshot, not live).")
+
+    bbox_list = [town["lat_max"], town["lon_min"], town["lat_min"], town["lon_max"]]  # [N, W, S, E]
+    pr = build_panel(d, bbox_list, AURORA_SM_DATA_ROOT, RAW_DIR, EMBEDDINGS_CACHE_ROOT, include_target=True)
+    panel = pr.panel.copy()
+    panel["predicted_swi"] = pm.predict(artifact, panel)
+
+    mean_pred = float(panel["predicted_swi"].mean())
+    ground_truth = None
+    if "swi" in panel.columns and panel["swi"].notna().any():
+        ground_truth = float(panel["swi"].mean())
+
+    pixels = panel[["pixel_lat", "pixel_lon", "predicted_swi"]].rename(
+        columns={"pixel_lat": "lat", "pixel_lon": "lon"}).to_dict(orient="records")
+
+    return {
+        "township": town["name"],
+        "date": str(d.date()),
+        "n_pixels": len(panel),
+        "predicted_swi_mean": mean_pred,
+        "ground_truth_swi_mean": ground_truth,
+        "pixels": pixels,
+    }

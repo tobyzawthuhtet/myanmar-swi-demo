@@ -1,0 +1,13 @@
+# For the FastAPI service (api.py), deployed separately from the Streamlit app (app.py) --
+# Streamlit Community Cloud only runs Streamlit apps, so this one targets a plain web-service
+# host (e.g. Render) instead. Shares the same pipeline code and bundled data as app.py.
+fastapi>=0.110
+uvicorn>=0.29
+numpy>=1.26
+pandas>=2.0
+scikit-learn>=1.4
+joblib>=1.3
+PyYAML>=6.0
+xarray>=2024.1
+netCDF4>=1.6
+rasterio>=1.3
