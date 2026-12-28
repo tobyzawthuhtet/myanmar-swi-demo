@@ -8,10 +8,12 @@ Run locally: uvicorn api:app --reload
 import json
 import os
 import sys
+from typing import List, Optional
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PIPELINE_ROOT = os.path.join(APP_DIR, "pipeline")
@@ -39,6 +41,61 @@ app = FastAPI(
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
+
+class RootInfo(BaseModel):
+    service: str
+    docs: str
+    endpoints: List[str]
+
+
+class Township(BaseModel):
+    area_code: str
+    name: str
+    lat_min: float
+    lat_max: float
+    lon_min: float
+    lon_max: float
+
+
+class DatesInfo(BaseModel):
+    count: int
+    min: str = Field(description="Earliest available date, YYYY-MM-DD.")
+    max: str = Field(description="Latest available date, YYYY-MM-DD.")
+    dates: List[str] = Field(description="Every date in the frozen snapshot, YYYY-MM-DD.")
+
+
+class Era5Reanalysis(BaseModel):
+    t2m_mean_c: float = Field(description="ECMWF ERA5 reanalysis 2m temperature, township mean, degrees C.")
+
+
+class Pixel(BaseModel):
+    lat: float
+    lon: float
+    predicted_swi: float
+
+
+class PredictResponse(BaseModel):
+    township: str
+    date: str = Field(description="YYYY-MM-DD.")
+    n_pixels: int = Field(description="Number of 0.1-degree land pixels modeled within the township's bounding box.")
+    predicted_swi_mean: float = Field(description="Model's predicted Soil Water Index, township mean "
+                                                    "(0 = wilting point, 1 = field capacity).")
+    ground_truth_swi_mean: Optional[float] = Field(
+        description="The partner's own archived SWI for this township/date, township mean -- None if unavailable.")
+    rainfall_mm_mean: float = Field(
+        description="The partner's own archived same-day rainfall (p_amount), township mean, mm. Also one of "
+                     "the model's input features, not a prediction.")
+    t_max_c_mean: float = Field(
+        description="The partner's own archived same-day max temperature, township mean, degrees C. Also one of "
+                     "the model's input features, not a prediction.")
+    t_min_c_mean: float = Field(
+        description="The partner's own archived same-day min temperature, township mean, degrees C. Also one of "
+                     "the model's input features, not a prediction.")
+    era5_reanalysis: Optional[Era5Reanalysis] = Field(
+        description="A second, partner-independent reading from ECMWF ERA5 reanalysis -- None if this date "
+                     "falls outside ERA5's cached coverage.")
+    pixels: List[Pixel] = Field(description="Per-pixel predicted SWI across the township's bounding box.")
+
 _cache = {}
 
 
@@ -53,26 +110,37 @@ def _loaded():
     return _cache["artifact"], _cache["townships"], _cache["dates"]
 
 
-@app.get("/")
+@app.get("/", response_model=RootInfo)
 def root():
+    """Service info and a pointer to the other endpoints."""
     return {"service": "myanmar-swi-demo-api", "docs": "/docs", "endpoints": ["/townships", "/dates", "/predict"]}
 
 
-@app.get("/townships")
+@app.get("/townships", response_model=List[Township])
 def list_townships():
+    """The 5 townships this demo covers, with their bounding boxes -- pass one's `name` to
+    `/predict`."""
     _, towns, _ = _loaded()
     return towns
 
 
-@app.get("/dates")
+@app.get("/dates", response_model=DatesInfo)
 def list_dates():
+    """Every date available in this frozen historical snapshot -- pass one to `/predict`.
+    Not a live feed: this list never grows."""
     _, _, dates = _loaded()
     return {"count": len(dates), "min": str(dates[0].date()), "max": str(dates[-1].date()),
             "dates": [str(d.date()) for d in dates]}
 
 
-@app.get("/predict")
-def predict(township: str, date: str):
+@app.get("/predict", response_model=PredictResponse)
+def predict(
+    township: str = Query(..., description="One of /townships' `name` values, e.g. 'Bago'.", examples=["Bago"]),
+    date: str = Query(..., description="One of /dates' dates, YYYY-MM-DD.", examples=["2026-09-20"]),
+):
+    """Runs the real Aurora-embedding SWI model for one township and date from the frozen
+    snapshot, returning the predicted SWI, the partner's archived ground truth and weather
+    readings, a second ERA5 reanalysis temperature reading, and per-pixel predictions."""
     artifact, towns, dates = _loaded()
     town = next((t for t in towns if t["name"].lower() == township.lower()), None)
     if town is None:
