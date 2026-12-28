@@ -106,6 +106,16 @@ if "swi" in panel.columns and panel["swi"].notna().any():
 else:
     m3.metric("Archived SWI (ground truth)", "n/a")
 
+w1, w2, w3 = st.columns(3)
+w1.metric("Rainfall (township mean)", f"{panel['p_amount'].mean():.1f} mm")
+w2.metric("Max temperature (township mean)", f"{panel['t_max'].mean():.1f} \u00b0C")
+w3.metric("Min temperature (township mean)", f"{panel['t_min'].mean():.1f} \u00b0C")
+st.caption(
+    "Rainfall and temperature are the partner's own archived same-day readings for this "
+    "township and date (also the same values the SWI model takes as input) -- not a model "
+    "prediction."
+)
+
 st.subheader("Per-pixel predicted SWI")
 st.map(panel.rename(columns={"pixel_lat": "lat", "pixel_lon": "lon"})[["lat", "lon", "predicted_swi"]],
        latitude="lat", longitude="lon", size=20)

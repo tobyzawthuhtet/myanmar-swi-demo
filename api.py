@@ -102,5 +102,11 @@ def predict(township: str, date: str):
         "n_pixels": len(panel),
         "predicted_swi_mean": mean_pred,
         "ground_truth_swi_mean": ground_truth,
+        # The partner's own archived same-day readings for this township/date (also what the
+        # SWI model takes as input) -- not a model prediction. See README for the planned
+        # switch to an internally-produced (ecmwf_weekly_pipeline) replacement.
+        "rainfall_mm_mean": float(panel["p_amount"].mean()),
+        "t_max_c_mean": float(panel["t_max"].mean()),
+        "t_min_c_mean": float(panel["t_min"].mean()),
         "pixels": pixels,
     }
