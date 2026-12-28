@@ -22,9 +22,12 @@ from src.features.aurora_embeddings import cached_embedding_dates  # noqa: E402
 from src.features.build_features import build_panel  # noqa: E402
 from src.model import predict as pm  # noqa: E402
 
+from era5_weather import era5_reanalysis_means  # noqa: E402
+
 DATA_ROOT = os.path.join(APP_DIR, "data")
 RAW_DIR = os.path.join(DATA_ROOT, "raw")
 AURORA_SM_DATA_ROOT = os.path.join(DATA_ROOT, "aurora_soil_moisture")
+ERA5_SURFACE_DIR = os.path.join(AURORA_SM_DATA_ROOT, "era5_raw_seasonal", "surface")
 EMBEDDINGS_CACHE_ROOT = os.path.join(DATA_ROOT, "aurora_embeddings_cache")
 MODEL_PATH = os.path.join(DATA_ROOT, "partner_swi_aurora_model.joblib")
 
@@ -103,10 +106,13 @@ def predict(township: str, date: str):
         "predicted_swi_mean": mean_pred,
         "ground_truth_swi_mean": ground_truth,
         # The partner's own archived same-day readings for this township/date (also what the
-        # SWI model takes as input) -- not a model prediction. See README for the planned
-        # switch to an internally-produced (ecmwf_weekly_pipeline) replacement.
+        # SWI model takes as input) -- not a model prediction.
         "rainfall_mm_mean": float(panel["p_amount"].mean()),
         "t_max_c_mean": float(panel["t_max"].mean()),
         "t_min_c_mean": float(panel["t_min"].mean()),
+        # A second, partner-independent temperature reading from ECMWF ERA5 reanalysis --
+        # None if this date falls outside ERA5's cached coverage. No rainfall field here
+        # yet: see era5_weather.py's docstring for why that's deliberately left out.
+        "era5_reanalysis": era5_reanalysis_means(ERA5_SURFACE_DIR, d, bbox_list),
         "pixels": pixels,
     }

@@ -28,9 +28,12 @@ from src.features.aurora_embeddings import cached_embedding_dates  # noqa: E402
 from src.features.build_features import build_panel  # noqa: E402
 from src.model import predict as pm  # noqa: E402
 
+from era5_weather import era5_reanalysis_means  # noqa: E402
+
 DATA_ROOT = os.path.join(APP_DIR, "data")
 RAW_DIR = os.path.join(DATA_ROOT, "raw")
 AURORA_SM_DATA_ROOT = os.path.join(DATA_ROOT, "aurora_soil_moisture")
+ERA5_SURFACE_DIR = os.path.join(AURORA_SM_DATA_ROOT, "era5_raw_seasonal", "surface")
 EMBEDDINGS_CACHE_ROOT = os.path.join(DATA_ROOT, "aurora_embeddings_cache")
 MODEL_PATH = os.path.join(DATA_ROOT, "partner_swi_aurora_model.joblib")
 
@@ -111,10 +114,21 @@ w1.metric("Rainfall (township mean)", f"{panel['p_amount'].mean():.1f} mm")
 w2.metric("Max temperature (township mean)", f"{panel['t_max'].mean():.1f} \u00b0C")
 w3.metric("Min temperature (township mean)", f"{panel['t_min'].mean():.1f} \u00b0C")
 st.caption(
-    "Rainfall and temperature are the partner's own archived same-day readings for this "
-    "township and date (also the same values the SWI model takes as input) -- not a model "
-    "prediction."
+    "Rainfall and temperature above are the partner's own archived same-day readings for "
+    "this township and date (also the same values the SWI model takes as input) -- not a "
+    "model prediction."
 )
+
+bbox_list = [town["lat_max"], town["lon_min"], town["lat_min"], town["lon_max"]]  # [N, W, S, E]
+era5 = era5_reanalysis_means(ERA5_SURFACE_DIR, date, bbox_list)
+if era5 is not None:
+    st.metric("ERA5 temperature (township mean)", f"{era5['t2m_mean_c']:.1f} \u00b0C")
+    st.caption(
+        "A second, partner-independent reading: ECMWF ERA5 reanalysis temperature for the "
+        "same township and date, not sourced from the (now-retired) partner feed at all. "
+        "(ERA5 rainfall isn't shown yet -- the cached value turned out to be a ~6h window, "
+        "not a true daily total; see era5_weather.py.)"
+    )
 
 st.subheader("Per-pixel predicted SWI")
 st.map(panel.rename(columns={"pixel_lat": "lat", "pixel_lon": "lon"})[["lat", "lon", "predicted_swi"]],
